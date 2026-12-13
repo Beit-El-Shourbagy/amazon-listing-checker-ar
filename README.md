@@ -11,6 +11,7 @@
 - السعر أو الكمية أو الوزن أو المقاسات غير الصالحة
 - المقاسات غير المكتملة
 - روابط الصور غير الصالحة أو الصورة الرئيسية بصيغة WebP
+- روابط الصور الإضافية غير الصالحة أو بصيغة WebP، في أعمدة `other_image_url1` إلى `other_image_url8` أو «رابط الصورة الإضافية» وأسمائها الشائعة في قوالب أمازون (الخلايا الفارغة مقبولة لأن الصور الإضافية اختيارية)
 
 تدعم الأداة ملفات CSV وXLSX وXLSM، وتحاول العثور على صف العناوين حتى لو سبقته صفوف تعريفية في قالب أمازون.
 
@@ -27,7 +28,7 @@ amazon-listing-check listings.xlsx --format csv --output report.csv
 
 ## English
 
-An open-source, Arabic-friendly command-line tool that checks Amazon listing spreadsheets before upload. It detects missing required fields, duplicate SKUs and titles, repeated title words, invalid prices or quantities, incomplete dimensions, and invalid or WebP main-image URLs.
+An open-source, Arabic-friendly command-line tool that checks Amazon listing spreadsheets before upload. It detects missing required fields, duplicate SKUs and titles, repeated title words, invalid prices or quantities, incomplete dimensions, and invalid or WebP main and additional image URLs.
 
 ## المساهمة
 

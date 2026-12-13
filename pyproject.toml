@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "amazon-listing-checker-ar"
-version = "0.2.0"
+version = "0.3.0"
 description = "Arabic-friendly pre-upload checks for Amazon listing spreadsheets"
 readme = "README.md"
 requires-python = ">=3.10"
