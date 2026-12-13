@@ -1,0 +1,37 @@
+# فاحص ملفات منتجات أمازون بالعربية
+
+أداة مفتوحة المصدر تساعد البائعين الناطقين بالعربية على فحص ملفات منتجات أمازون قبل رفعها، واكتشاف المشاكل الشائعة مبكرًا بدل انتظار تقرير المعالجة.
+
+## ما الذي تفحصه الأداة؟
+
+- غياب أعمدة SKU أو العنوان أو السعر أو الكمية أو الصورة الرئيسية
+- القيم المطلوبة الناقصة
+- تكرار SKU أو عنوان المنتج
+- تكرار الكلمات داخل العنوان والعناوين الطويلة
+- السعر أو الكمية أو الوزن أو المقاسات غير الصالحة
+- المقاسات غير المكتملة
+- روابط الصور غير الصالحة أو الصورة الرئيسية بصيغة WebP
+
+تدعم الأداة ملفات CSV وXLSX وXLSM، وتحاول العثور على صف العناوين حتى لو سبقته صفوف تعريفية في قالب أمازون.
+
+## التشغيل
+
+```bash
+python -m pip install -e .
+amazon-listing-check examples/listings.csv
+amazon-listing-check listings.xlsx --json --output report.json
+```
+
+رمز الخروج `0` يعني عدم وجود ملاحظات، و`1` يعني وجود ملاحظات، و`2` يعني تعذر قراءة الملف.
+
+## English
+
+An open-source, Arabic-friendly command-line tool that checks Amazon listing spreadsheets before upload. It detects missing required fields, duplicate SKUs and titles, repeated title words, invalid prices or quantities, incomplete dimensions, and invalid or WebP main-image URLs.
+
+## المساهمة
+
+راجع [CONTRIBUTING.md](CONTRIBUTING.md). نرحب بقواعد فحص جديدة، وترجمات، وأمثلة من قوالب أمازون في الدول العربية بعد حذف أي بيانات خاصة.
+
+## الترخيص
+
+MIT — راجع [LICENSE](LICENSE).
