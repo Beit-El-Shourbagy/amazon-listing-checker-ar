@@ -34,6 +34,106 @@ class CheckerTests(unittest.TestCase):
                 writer.writerow(["A-1", "Lamp", 10, 1, "https://example.com/a.jpg"])
             self.assertEqual(load_rows(path)[0]["SKU"], "A-1")
 
+    def test_loads_amazon_eg_template_workbook(self):
+        # Real Seller Central templates open on an instructions sheet; the
+        # listings sheet has Arabic labels, an attribute-ID row, then an
+        # example row before the actual products.
+        from openpyxl import Workbook
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "template.xlsm"
+            workbook = Workbook()
+            workbook.active.title = "التعليمات"
+            workbook.active.append(["استخدام نموذج ملف المخزون"])
+            sheet = workbook.create_sheet("النموذج")
+            sheet.append(["settings=feedType=256"])
+            sheet.append(["استخدم العربية لملء هذا النموذج"])
+            sheet.append(["هوية تفاصيل المنتج"])
+            sheet.append(["SKU", "اسم السلعة", "عنوان URL الرئيسي للصورة", "الكمية (EG)",
+                          "سعر البيع EGP (قم بالبيع على أمازون, EG)", "وزن السلعة",
+                          "طول الحافة الأطول للمنتج", "عرض الحافة الأقصر للمنتج",
+                          "الارتفاع من الأعلى إلى الأسفل"])
+            sheet.append(["contribution_sku#1.value",
+                          "item_name[marketplace_id=ARBP9OOSHTCHU][language_tag=ar_AE]#1.value",
+                          "main_product_image_locator[marketplace_id=ARBP9OOSHTCHU]#1.media_location",
+                          "fulfillment_availability#1.quantity",
+                          "purchasable_offer[marketplace_id=ARBP9OOSHTCHU][audience=ALL]"
+                          "#1.our_price#1.schedule#1.value_with_tax",
+                          "item_weight[marketplace_id=ARBP9OOSHTCHU]#1.value",
+                          "item_length_width_height[marketplace_id=ARBP9OOSHTCHU]#1.length.value",
+                          "item_length_width_height[marketplace_id=ARBP9OOSHTCHU]#1.width.value",
+                          "item_length_width_height[marketplace_id=ARBP9OOSHTCHU]#1.height.value"])
+            sheet.append(["ABC123", "لوحة قماشية", "https://example.com/x.jpg", 1, 10, 1, 1, 1, 1])
+            sheet.append(["SHB-1", "نجفة ذهبية", "https://example.com/a.jpg", 2, 1000, 3, 40, 40, 50])
+            workbook.save(path)
+            rows = load_rows(path)
+            self.assertEqual(len(rows), 1)
+            self.assertEqual(rows[0]["SKU"], "SHB-1")
+            self.assertEqual(check_rows(rows), [])
+
+
+class OtherImageTests(unittest.TestCase):
+    BASE = {"SKU": "A-1", "Title": "نجفة ذهبية", "Price": 1000, "Quantity": 2,
+            "Main Image URL": "https://example.com/main.jpg"}
+
+    def test_valid_and_empty_other_images_pass(self):
+        row = {**self.BASE,
+               "other_image_url1": "https://example.com/extra-1.jpg",
+               "other_image_url2": "https://example.com/extra-2.png",
+               "other_image_url3": ""}
+        self.assertEqual(check_rows([row]), [])
+
+    def test_invalid_and_webp_other_images_are_reported(self):
+        row = {**self.BASE,
+               "Other Image URL1": "not-a-url",
+               "Other Image URL2": "https://example.com/extra.webp",
+               "Other Image URL3": "https://example.com/extra.jpg"}
+        issues = check_rows([row])
+        self.assertEqual({issue.code for issue in issues},
+                         {"invalid_other_image_url", "webp_other_image"})
+        self.assertTrue(all(issue.field == "other_image" for issue in issues))
+        messages = " ".join(issue.message_en for issue in issues)
+        self.assertIn("Other Image URL1", messages)
+        self.assertIn("Other Image URL2", messages)
+
+    def test_arabic_other_image_headers(self):
+        row = {**self.BASE,
+               "رابط الصورة الإضافية 1": "https://example.com/extra.webp",
+               "عنوان URL للصورة الأخرى 2": "ftp://example.com/extra.jpg",
+               "الصورة الإضافية 3": "https://example.com/extra.jpg"}
+        codes = {issue.code for issue in check_rows([row])}
+        self.assertEqual(codes, {"webp_other_image", "invalid_other_image_url"})
+
+    def test_attribute_id_other_image_headers(self):
+        row = {**self.BASE,
+               "other_product_image_locator_1[marketplace_id=ARBP9OOSHTCHU]#1.media_location":
+                   "https://example.com/extra.webp",
+               "other_product_image_locator_2[marketplace_id=ARBP9OOSHTCHU]#1.media_location":
+                   "https://example.com/extra.jpg"}
+        codes = [issue.code for issue in check_rows([row])]
+        self.assertEqual(codes, ["webp_other_image"])
+
+    def test_numbered_image_columns(self):
+        # "Image URL1" is the main image; "Image URL2"+ are additional.
+        row = {"SKU": "A-1", "Title": "نجفة ذهبية", "Price": 1000, "Quantity": 2,
+               "Image URL1": "https://example.com/main.jpg",
+               "Image URL2": "not-a-url"}
+        codes = {issue.code for issue in check_rows([row])}
+        self.assertEqual(codes, {"invalid_other_image_url"})
+
+    def test_repeated_other_image_header_in_csv(self):
+        # Some templates repeat the same additional-image label; both
+        # columns must survive loading and be checked.
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "listings.csv"
+            path.write_text(
+                "SKU,Title,Price,Quantity,Main Image URL,Other Image URL,Other Image URL\n"
+                "A-1,Lamp,10,1,https://example.com/main.jpg,"
+                "https://example.com/extra.jpg,not-a-url\n",
+                encoding="utf-8")
+            rows = load_rows(path)
+            codes = {issue.code for issue in check_rows(rows)}
+            self.assertEqual(codes, {"invalid_other_image_url"})
+
 
 if __name__ == "__main__":
     unittest.main()
