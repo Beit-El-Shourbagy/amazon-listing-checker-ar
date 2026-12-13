@@ -10,6 +10,22 @@ readme = "README.md"
 requires-python = ">=3.10"
 license = {text = "MIT"}
 dependencies = ["openpyxl>=3.1"]
+keywords = ["amazon", "amazon-seller", "arabic", "ecommerce", "spreadsheet", "listing"]
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "Environment :: Console",
+  "Intended Audience :: Developers",
+  "License :: OSI Approved :: MIT License",
+  "Natural Language :: Arabic",
+  "Natural Language :: English",
+  "Programming Language :: Python :: 3",
+  "Topic :: Office/Business",
+]
+
+[project.urls]
+Homepage = "https://beit-el-shourbagy.github.io/amazon-listing-checker-ar/"
+Repository = "https://github.com/Beit-El-Shourbagy/amazon-listing-checker-ar"
+Issues = "https://github.com/Beit-El-Shourbagy/amazon-listing-checker-ar/issues"
 
 [project.scripts]
 amazon-listing-check = "amazon_listing_checker_ar.cli:main"
