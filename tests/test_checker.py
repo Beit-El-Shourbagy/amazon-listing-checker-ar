@@ -37,3 +37,14 @@ class CheckerTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CliTests(unittest.TestCase):
+    def test_csv_report(self):
+        from amazon_listing_checker_ar.cli import main
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "listings.csv"
+            output = Path(directory) / "report.csv"
+            source.write_text("SKU,Title,Price,Quantity,Main Image URL\nA-1,Lamp,0,1,https://example.com/a.jpg\n", encoding="utf-8")
+            self.assertEqual(main([str(source), "--format", "csv", "--output", str(output)]), 1)
+            self.assertIn("invalid_number", output.read_text(encoding="utf-8-sig"))
