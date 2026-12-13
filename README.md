@@ -19,7 +19,8 @@
 ```bash
 python -m pip install -e .
 amazon-listing-check examples/listings.csv
-amazon-listing-check listings.xlsx --json --output report.json
+amazon-listing-check listings.xlsx --format json --output report.json
+amazon-listing-check listings.xlsx --format csv --output report.csv
 ```
 
 رمز الخروج `0` يعني عدم وجود ملاحظات، و`1` يعني وجود ملاحظات، و`2` يعني تعذر قراءة الملف.
