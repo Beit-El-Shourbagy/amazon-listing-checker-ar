@@ -3,4 +3,4 @@
 from .checker import Issue, check_rows, load_rows
 
 __all__ = ["Issue", "check_rows", "load_rows"]
-__version__ = "0.1.0"
+__version__ = "0.2.0"
