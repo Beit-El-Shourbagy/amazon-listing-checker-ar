@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Amazon Listing Checker — Arabic & English</title>
+  <meta name="description" content="Open-source pre-upload checks for Amazon listing spreadsheets, with Arabic and English reports.">
+  <style>
+    body{font-family:system-ui,-apple-system,Segoe UI,sans-serif;margin:0;background:#0f172a;color:#e2e8f0}
+    main{max-width:900px;margin:auto;padding:56px 22px}
+    h1{font-size:clamp(2.2rem,6vw,4.5rem);line-height:1.05;margin:.2em 0}
+    .ar{direction:rtl;text-align:right;font-size:1.25rem;color:#fbbf24}
+    p,li{font-size:1.12rem;line-height:1.7;color:#cbd5e1}
+    code,pre{background:#1e293b;border-radius:10px}
+    code{padding:.15em .4em} pre{padding:18px;overflow:auto}
+    a{color:#38bdf8}.buttons{display:flex;gap:12px;flex-wrap:wrap;margin:28px 0}
+    .button{background:#f59e0b;color:#111827;text-decoration:none;font-weight:700;padding:13px 20px;border-radius:999px}
+    .button.secondary{background:#1e293b;color:#e2e8f0}
+    section{background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.09);border-radius:20px;padding:24px;margin:22px 0}
+  </style>
+</head>
+<body><main>
+  <p class="ar">فاحص ملفات منتجات أمازون قبل الرفع، بتقارير عربية وإنجليزية.</p>
+  <h1>Amazon Listing Checker</h1>
+  <p>Catch missing fields, duplicate SKUs and titles, repeated title words, invalid prices, incomplete dimensions, and main-image problems before uploading CSV, XLSX, or XLSM files to Amazon.</p>
+  <div class="buttons">
+    <a class="button" href="https://github.com/Beit-El-Shourbagy/amazon-listing-checker-ar">View on GitHub</a>
+    <a class="button secondary" href="https://github.com/Beit-El-Shourbagy/amazon-listing-checker-ar/releases">Download a release</a>
+  </div>
+  <section><h2>Quick start</h2><pre>git clone https://github.com/Beit-El-Shourbagy/amazon-listing-checker-ar.git
+cd amazon-listing-checker-ar
+python -m pip install -e .
+amazon-listing-check listings.xlsx --format csv --output report.csv</pre></section>
+  <section><h2>Built for real catalog work</h2><p>The tool is maintained from day-to-day Amazon catalog operations and welcomes checks, marketplace templates, and translations from sellers and developers worldwide.</p></section>
+</main></body></html>
