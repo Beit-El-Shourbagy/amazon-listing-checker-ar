@@ -17,8 +17,8 @@
 ## التشغيل
 
 ```bash
-python -m pip install -e .
-amazon-listing-check examples/listings.csv
+pip install amazon-listing-checker-ar
+amazon-listing-check listings.xlsx
 amazon-listing-check listings.xlsx --format json --output report.json
 amazon-listing-check listings.xlsx --format csv --output report.csv
 ```

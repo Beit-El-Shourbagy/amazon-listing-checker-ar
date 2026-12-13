@@ -18,10 +18,8 @@ Supports CSV, XLSX, and XLSM files and searches the first rows for the listing h
 ## Install and run
 
 ```bash
-git clone https://github.com/Beit-El-Shourbagy/amazon-listing-checker-ar.git
-cd amazon-listing-checker-ar
-python -m pip install -e .
-amazon-listing-check examples/listings.csv
+pip install amazon-listing-checker-ar
+amazon-listing-check listings.xlsx
 amazon-listing-check listings.xlsx --format csv --output report.csv
 amazon-listing-check listings.xlsx --format json --output report.json
 ```
