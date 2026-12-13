@@ -10,17 +10,64 @@ from urllib.parse import urlparse
 
 ALIASES = {
     "sku": {"sku", "seller sku", "item sku", "merchant sku", "كود المنتج", "رمز المنتج"},
-    "title": {"title", "product title", "item name", "product name", "اسم المنتج", "عنوان المنتج"},
+    "title": {"title", "product title", "item name", "product name", "اسم المنتج", "عنوان المنتج", "اسم السلعة"},
     "price": {"price", "standard price", "your price", "السعر", "سعر البيع"},
     "quantity": {"quantity", "qty", "stock", "inventory", "الكمية", "المخزون"},
-    "image": {"main image url", "image url", "main image", "صورة رئيسية", "رابط الصورة"},
-    "weight": {"item weight", "package weight", "weight", "الوزن", "وزن المنتج"},
-    "length": {"item length", "package length", "length", "الطول"},
-    "width": {"item width", "package width", "width", "العرض"},
-    "height": {"item height", "package height", "height", "الارتفاع"},
+    "image": {"main image url", "image url", "main image", "صورة رئيسية", "رابط الصورة",
+              "عنوان url الرئيسي للصورة", "رابط الصورة الرئيسية"},
+    "weight": {"item weight", "package weight", "weight", "الوزن", "وزن المنتج", "وزن السلعة"},
+    "length": {"item length", "package length", "length", "الطول", "طول المنتج", "طول السلعة",
+               "طول الحافة الأطول للمنتج"},
+    "width": {"item width", "package width", "width", "العرض", "عرض المنتج", "عرض السلعة",
+              "عرض الحافة الأقصر للمنتج"},
+    "height": {"item height", "package height", "height", "الارتفاع", "ارتفاع السلعة",
+               "الارتفاع من الأعلى إلى الأسفل"},
 }
+
+# Amazon Seller Central templates (e.g. Amazon.eg) carry a machine-readable
+# attribute-ID row under the localised label row, e.g.
+# ``contribution_sku#1.value`` or
+# ``purchasable_offer[marketplace_id=...]#1.our_price#1.schedule#1.value_with_tax``.
+_ATTRIBUTE_PATTERNS = (
+    ("sku", re.compile(r"^contribution_sku#")),
+    ("title", re.compile(r"^item_name\[.*\]#\d+\.value$")),
+    ("image", re.compile(r"^main_product_image_locator\[.*\]#\d+\.media_location$")),
+    ("quantity", re.compile(r"^fulfillment_availability#\d+\.quantity$")),
+    ("price", re.compile(r"^purchasable_offer\[.*\]#\d+\.our_price#\d+\.schedule#\d+\.value_with_tax$")),
+    ("weight", re.compile(r"^item_weight\[.*\]#\d+\.value$")),
+    ("length", re.compile(r"^(?:item_length_width_height|item_dimensions)\[.*\]#\d+\.length\.value$")),
+    ("width", re.compile(r"^(?:item_length_width_height|item_dimensions)\[.*\]#\d+\.width\.value$")),
+    ("height", re.compile(r"^(?:item_length_width_height|item_dimensions)\[.*\]#\d+\.height\.value$")),
+)
 REQUIRED = ("sku", "title", "price", "quantity", "image")
 DIMENSIONS = ("length", "width", "height")
+
+# Additional (\"other\") product images. Unlike the main image they are
+# optional and a listing may carry several of them, one per column:
+# classic flat files use ``other_image_url1`` … ``other_image_url8``,
+# newer Seller Central templates use attribute IDs such as
+# ``other_product_image_locator_1[marketplace_id=...]#1.media_location``,
+# and localised templates label them e.g. «رابط الصورة الإضافية 1».
+_OTHER_IMAGE_ATTRIBUTE = re.compile(
+    r"^other_(?:product_)?image_(?:locator|url)(?:_\d+)?(?:\[.*\])?#\d+\.media_location$"
+    r"|^other_image_url_?\d*$"
+)
+# Header labels after normalisation and after stripping a trailing
+# column number, so «رابط الصورة الإضافية 2» and "Other Image URL2"
+# both reduce to an entry below.
+_OTHER_IMAGE_LABELS = {
+    "other image url", "other image", "additional image url",
+    "additional image", "alternate image url", "alternative image url",
+    "secondary image url",
+    "رابط الصورة الإضافية", "الصورة الإضافية", "رابط صورة إضافية",
+    "صورة إضافية", "عنوان url للصورة الإضافية", "عنوان url لصورة إضافية",
+    "رابط الصورة الأخرى", "الصورة الأخرى", "رابط صورة أخرى",
+    "عنوان url للصورة الأخرى", "صور إضافية", "روابط الصور الإضافية",
+    "رابط الصورة الثانية", "رابط الصورة الثالثة",
+}
+# Some templates number every image column: "Image URL1" is the main
+# image and "Image URL2" onwards are additional images.
+_NUMBERED_IMAGE_LABEL = re.compile(r"^(?:image url|رابط الصورة)\s*(\d+)$")
 
 
 @dataclass(frozen=True)
@@ -41,14 +88,57 @@ def _normalise_header(value: object) -> str:
     return re.sub(r"\s+", " ", text)
 
 
+def _field_for_header(header: object) -> str | None:
+    raw = str(header or "").strip().lower()
+    for field, pattern in _ATTRIBUTE_PATTERNS:
+        if pattern.match(raw):
+            return field
+    normalised = _normalise_header(header)
+    for field, aliases in ALIASES.items():
+        if normalised in aliases:
+            return field
+    numbered = _NUMBERED_IMAGE_LABEL.match(normalised)
+    if numbered and int(numbered.group(1)) == 1:
+        return "image"
+    # Localised Amazon labels often carry a marketplace suffix, e.g.
+    # «الكمية (EG)» or «سعر البيع EGP (قم بالبيع على أمازون, EG)».
+    if normalised.startswith("الكمية"):
+        return "quantity"
+    if normalised.startswith("سعر البيع"):
+        return "price"
+    return None
+
+
 def _field_map(headers: Iterable[object]) -> dict[str, str]:
     result: dict[str, str] = {}
     for header in headers:
-        normalised = _normalise_header(header)
-        for field, aliases in ALIASES.items():
-            if normalised in aliases and field not in result:
-                result[field] = str(header)
+        field = _field_for_header(header)
+        if field is not None and field not in result:
+            result[field] = str(header)
     return result
+
+
+def _is_other_image_header(header: object) -> bool:
+    raw = str(header or "").strip().lower()
+    if _OTHER_IMAGE_ATTRIBUTE.match(raw):
+        return True
+    normalised = _normalise_header(header)
+    numbered = _NUMBERED_IMAGE_LABEL.match(normalised)
+    if numbered:
+        return int(numbered.group(1)) >= 2
+    # Drop a trailing column number: "other image url2",
+    # «رابط الصورة الإضافية 2», or a "(2)" suffix added by load_rows
+    # when a template repeats the same header label.
+    label = re.sub(r"\s*\(?\d+\)?$", "", normalised).strip()
+    return label in _OTHER_IMAGE_LABELS
+
+
+def _other_image_columns(headers: Iterable[object]) -> list[str]:
+    return [str(header) for header in headers if _is_other_image_header(header)]
+
+
+def _is_attribute_row(row: Iterable[object]) -> bool:
+    return any(str(value or "").strip().lower().startswith("contribution_sku#") for value in row)
 
 
 def load_rows(path: str | Path) -> list[dict[str, object]]:
@@ -57,32 +147,62 @@ def load_rows(path: str | Path) -> list[dict[str, object]]:
     suffix = path.suffix.lower()
     if suffix == ".csv":
         with path.open(newline="", encoding="utf-8-sig") as handle:
-            raw = list(csv.reader(handle))
+            sheets = [list(csv.reader(handle))]
     elif suffix in {".xlsx", ".xlsm"}:
         from openpyxl import load_workbook
 
         workbook = load_workbook(path, read_only=True, data_only=True)
-        sheet = workbook.active
-        raw = [list(row) for row in sheet.iter_rows(values_only=True)]
+        # Seller Central templates open on an instructions/changes sheet;
+        # the listings live on a later sheet («النموذج» / "Template"), so
+        # scan every sheet instead of trusting the active one.
+        sheets = [[list(row) for row in sheet.iter_rows(values_only=True)]
+                  for sheet in workbook.worksheets]
         workbook.close()
     else:
         raise ValueError("Supported formats: .csv, .xlsx, .xlsm")
 
+    raw: list[list[object]] = []
     header_index = None
     best_score = 0
-    for index, row in enumerate(raw[:15]):
-        score = len(_field_map(row))
-        if score > best_score:
-            best_score, header_index = score, index
+    for sheet_rows in sheets:
+        for index, row in enumerate(sheet_rows[:15]):
+            score = len(_field_map(row))
+            if score > best_score:
+                best_score, header_index, raw = score, index, sheet_rows
     if header_index is None or best_score == 0:
         raise ValueError("Could not find a listing header row")
 
     headers = [str(value).strip() if value is not None else "" for value in raw[header_index]]
+    start = header_index + 1
+    # Amazon templates put an example row (SKU "ABC123", ...) right after
+    # the attribute-ID row; when the label row was chosen instead, both
+    # the attribute-ID row and the example row follow it.
+    if _is_attribute_row(raw[header_index]):
+        start += 1
+    elif start < len(raw) and _is_attribute_row(raw[start]):
+        start += 2
+
+    # Some templates repeat a header label (e.g. several additional-image
+    # columns with the same localised label); keep every column by
+    # suffixing repeats instead of silently dropping them.
+    seen: Counter[str] = Counter()
+    unique_headers: list[str] = []
+    for header in headers:
+        if header:
+            seen[header] += 1
+            if seen[header] > 1:
+                header = f"{header} ({seen[header]})"
+        unique_headers.append(header)
+
     rows: list[dict[str, object]] = []
-    for values in raw[header_index + 1 :]:
+    for values in raw[start:]:
         if not any(value not in (None, "") for value in values):
             continue
-        rows.append({headers[i]: values[i] if i < len(values) else None for i in range(len(headers)) if headers[i]})
+        record: dict[str, object] = {}
+        for i, header in enumerate(unique_headers):
+            if header:
+                record[header] = values[i] if i < len(values) else None
+        rows.append(record)
     return rows
 
 
@@ -102,6 +222,7 @@ def check_rows(rows: list[Mapping[str, object]]) -> list[Issue]:
     if not rows:
         return [Issue(0, "", "file", "empty_file", "الملف لا يحتوي على منتجات.", "The file contains no products.")]
     fields = _field_map(rows[0].keys())
+    other_image_columns = _other_image_columns(rows[0].keys())
     issues: list[Issue] = []
 
     for field in REQUIRED:
@@ -145,6 +266,22 @@ def check_rows(rows: list[Mapping[str, object]]) -> list[Issue]:
                 issues.append(Issue(offset, sku, "image", "invalid_image_url", "رابط الصورة الرئيسية غير صالح.", "Main image URL is invalid."))
             elif parsed.path.lower().endswith(".webp"):
                 issues.append(Issue(offset, sku, "image", "webp_main_image", "الصورة الرئيسية WebP؛ استخدم JPG أو PNG عند الحاجة.", "Main image is WebP; use JPG or PNG when required."))
+
+        # Additional images are optional, so empty cells are fine; any
+        # URL that is present gets the same checks as the main image.
+        for column in other_image_columns:
+            other_image = _text(row.get(column))
+            if not other_image:
+                continue
+            parsed = urlparse(other_image)
+            if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+                issues.append(Issue(offset, sku, "other_image", "invalid_other_image_url",
+                                    f"رابط صورة إضافية غير صالح في العمود {column}.",
+                                    f"Additional image URL in column {column} is invalid."))
+            elif parsed.path.lower().endswith(".webp"):
+                issues.append(Issue(offset, sku, "other_image", "webp_other_image",
+                                    f"صورة إضافية WebP في العمود {column}؛ استخدم JPG أو PNG عند الحاجة.",
+                                    f"Additional image in column {column} is WebP; use JPG or PNG when required."))
 
         present_dimensions = [field for field in DIMENSIONS if field in fields and _text(values.get(field))]
         if 0 < len(present_dimensions) < 3:
