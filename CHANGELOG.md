@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.3.1
+
+- Fixed false positives on partial-update and delete rows: rows whose
+  record action is a partial update («تحرير (تحديث جزئي)» /
+  "Edit (Partial Update)") or a delete no longer demand the full-listing
+  required fields (title, price, quantity, main image) or complete
+  dimensions, since such rows intentionally carry only the changed
+  attributes. Values that are present are still validated, and a file
+  made only of partial/delete rows may omit those columns entirely.
+
 ## 0.3.0
 
 - Added checks for additional product images: every
