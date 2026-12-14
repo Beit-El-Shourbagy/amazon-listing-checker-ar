@@ -135,6 +135,40 @@ class OtherImageTests(unittest.TestCase):
             self.assertEqual(codes, {"invalid_other_image_url"})
 
 
+class PartialUpdateTests(unittest.TestCase):
+    # Real Amazon.eg partial-update files carry only the changed
+    # attributes (e.g. generic keywords) plus SKU and record action.
+    def test_arabic_partial_update_row_passes(self):
+        row = {"SKU": "SHB-1", "نوع المنتج": "LAMP",
+               "إجراء تفاصيل المنتج": "تحرير (تحديث جزئي)",
+               "اسم السلعة": "", "سعر البيع EGP (قم بالبيع على أمازون, EG)": "",
+               "الكمية (EG)": "", "عنوان URL الرئيسي للصورة": "",
+               "الكلمات المفتاحية (Keywrods) العامة": "أباجورة مصباح طاولة"}
+        self.assertEqual(check_rows([row]), [])
+
+    def test_partial_update_without_full_columns_passes(self):
+        rows = [{"SKU": "SHB-1", "Record Action": "Edit (Partial Update)",
+                 "Generic Keywords": "table lamp"}]
+        self.assertEqual(check_rows(rows), [])
+
+    def test_partial_update_present_values_still_checked(self):
+        row = {"SKU": "SHB-1", "Record Action": "Partial Update",
+               "Price": 0, "Main Image URL": "not-a-url", "Length": 40}
+        codes = {issue.code for issue in check_rows([row])}
+        self.assertEqual(codes, {"invalid_number", "invalid_image_url"})
+
+    def test_full_update_still_requires_fields(self):
+        row = {"SKU": "SHB-1", "إجراء تفاصيل المنتج": "إنشاء أو استبدال (تحديث كامل)",
+               "اسم السلعة": "", "سعر البيع EGP (قم بالبيع على أمازون, EG)": "",
+               "الكمية (EG)": "", "عنوان URL الرئيسي للصورة": ""}
+        codes = [issue.code for issue in check_rows([row])]
+        self.assertEqual(codes.count("missing_value"), 4)
+
+    def test_delete_row_only_needs_sku(self):
+        row = {"SKU": "SHB-1", "::record_action": "delete"}
+        self.assertEqual(check_rows([row]), [])
+
+
 if __name__ == "__main__":
     unittest.main()
 
