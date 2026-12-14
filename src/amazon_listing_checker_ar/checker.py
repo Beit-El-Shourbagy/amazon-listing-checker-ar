@@ -42,6 +42,33 @@ _ATTRIBUTE_PATTERNS = (
 REQUIRED = ("sku", "title", "price", "quantity", "image")
 DIMENSIONS = ("length", "width", "height")
 
+# Seller Central templates carry a record-action column («إجراء تفاصيل
+# المنتج» / "Record Action", attribute ID ``::record_action``). A partial
+# update («تحرير (تحديث جزئي)» / "Edit (Partial Update)") intentionally
+# carries only the attributes being changed, and a delete row carries
+# little more than the SKU, so the full-listing required fields must not
+# be demanded from those rows. Values that ARE present are still checked.
+_RECORD_ACTION_LABELS = {
+    "record action", "product details action",
+    "إجراء تفاصيل المنتج", "اجراء تفاصيل المنتج", "إجراء السجل",
+}
+
+
+def _record_action_column(headers: Iterable[object]) -> str | None:
+    for header in headers:
+        raw = str(header or "").strip().lower()
+        if raw.startswith("::record_action") or raw.startswith("record_action"):
+            return str(header)
+        if _normalise_header(header) in _RECORD_ACTION_LABELS:
+            return str(header)
+    return None
+
+
+def _is_partial_or_delete(value: object) -> bool:
+    text = _text(value).casefold()
+    return ("partial" in text or "تحديث جزئي" in text
+            or text.startswith("delete") or text.startswith("حذف"))
+
 # Additional (\"other\") product images. Unlike the main image they are
 # optional and a listing may carry several of them, one per column:
 # classic flat files use ``other_image_url1`` … ``other_image_url8``,
@@ -223,9 +250,15 @@ def check_rows(rows: list[Mapping[str, object]]) -> list[Issue]:
         return [Issue(0, "", "file", "empty_file", "الملف لا يحتوي على منتجات.", "The file contains no products.")]
     fields = _field_map(rows[0].keys())
     other_image_columns = _other_image_columns(rows[0].keys())
+    action_column = _record_action_column(rows[0].keys())
+    relaxed = [_is_partial_or_delete(row.get(action_column)) if action_column else False
+               for row in rows]
     issues: list[Issue] = []
 
-    for field in REQUIRED:
+    # A file made only of partial-update/delete rows may legitimately
+    # omit the full-listing columns altogether; only the SKU is required.
+    required_columns = ("sku",) if all(relaxed) else REQUIRED
+    for field in required_columns:
         if field not in fields:
             issues.append(Issue(1, "", field, "missing_column", f"العمود المطلوب غير موجود: {field}.", f"Required column is missing: {field}."))
 
@@ -233,6 +266,7 @@ def check_rows(rows: list[Mapping[str, object]]) -> list[Issue]:
     title_rows: dict[str, list[int]] = defaultdict(list)
 
     for offset, row in enumerate(rows, start=2):
+        is_relaxed = relaxed[offset - 2]
         values = {field: row.get(column) for field, column in fields.items()}
         sku = _text(values.get("sku"))
         title = _text(values.get("title"))
@@ -242,6 +276,8 @@ def check_rows(rows: list[Mapping[str, object]]) -> list[Issue]:
             title_rows[re.sub(r"\s+", " ", title.casefold())].append(offset)
 
         for field in REQUIRED:
+            if is_relaxed and field != "sku":
+                continue
             if field in fields and not _text(values.get(field)):
                 issues.append(Issue(offset, sku, field, "missing_value", f"قيمة مطلوبة ناقصة: {field}.", f"Required value is missing: {field}."))
 
@@ -283,8 +319,9 @@ def check_rows(rows: list[Mapping[str, object]]) -> list[Issue]:
                                     f"صورة إضافية WebP في العمود {column}؛ استخدم JPG أو PNG عند الحاجة.",
                                     f"Additional image in column {column} is WebP; use JPG or PNG when required."))
 
+        # A partial update may legitimately change a single dimension.
         present_dimensions = [field for field in DIMENSIONS if field in fields and _text(values.get(field))]
-        if 0 < len(present_dimensions) < 3:
+        if not is_relaxed and 0 < len(present_dimensions) < 3:
             issues.append(Issue(offset, sku, "dimensions", "incomplete_dimensions", "المقاسات غير مكتملة؛ أدخل الطول والعرض والارتفاع.", "Dimensions are incomplete; provide length, width, and height."))
 
     for sku, locations in sku_rows.items():
