@@ -12,7 +12,7 @@ from .checker import check_rows, load_rows
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="فحص ملفات منتجات أمازون قبل الرفع / Check Amazon listing files before upload")
-    parser.add_argument("file", help="CSV, XLSX, or XLSM file")
+    parser.add_argument("file", help="CSV, TSV/TXT (All Listings Report), XLSX, or XLSM file")
     parser.add_argument("--format", choices=("text", "json", "csv"), default="text", help="Report format")
     parser.add_argument("--json", action="store_true", help="Print JSON instead of text (compatibility option)")
     parser.add_argument("--output", help="Write the report to this file")

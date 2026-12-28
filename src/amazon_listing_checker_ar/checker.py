@@ -16,17 +16,32 @@ ALIASES = {
             "رقم تخزين السلعة",
             # Blocked-models lists fall back to the catalog product
             # ID when a row has no SKU yet: sku_or_product_id.
-            "sku or product id", "product id or sku"},
-    "title": {"title", "product title", "item name", "product name", "اسم المنتج", "عنوان المنتج", "اسم السلعة",
+            "sku or product id", "product id or sku",
+            # The Arabic All Listings Report labels it «sku-البائع».
+            "sku البائع"},
+    # A bare "name" is the title in source-catalog exports
+    # (WooCommerce/Magento); it ranks below an explicit title column
+    # in _header_priority so a brand/category "name" never wins.
+    "title": {"title", "product title", "item name", "product name", "name",
+              "اسم المنتج", "عنوان المنتج", "اسم السلعة",
               "الاسم", "عنوان أمازون", "اسم أمازون", "عنوان الموقع", "اسم الموقع",
               "الموديل", "اسم الموديل", "العنوان الجديد"},
     "price": {"price", "standard price", "your price", "current price",
               "sale price", "regular price", "final price",
-              "السعر", "سعر البيع", "سعر المنتج", "سعر الموقع", "سعر أمازون"},
+              "السعر", "سعر البيع", "سعر المنتج", "سعر الموقع", "سعر أمازون",
+              # Arabic WooCommerce export: sale / regular price.
+              "سعر التخفيض", "السعر الافتراضي"},
     "quantity": {"quantity", "qty", "stock", "inventory", "stock quantity",
-                 "available quantity", "الكمية", "المخزون"},
+                 "available quantity", "stock qty", "الكمية", "المخزون"},
     "image": {"main image url", "image url", "main image", "صورة رئيسية", "رابط الصورة",
-              "عنوان url الرئيسي للصورة", "رابط الصورة الرئيسية"},
+              "عنوان url الرئيسي للصورة", "رابط الصورة الرئيسية",
+              # Big-batch preparation files carry the prepared main
+              # white-background image as a local path (local_white /
+              # white_local / local_white_image) and the URL it will
+              # have once uploaded (expected_url, sometimes spelled
+              # out as expected_url_verify_200_before_amazon_upload).
+              "local white", "white local", "local white image",
+              "white image", "expected url", "expected image url"},
     "weight": {"item weight", "package weight", "weight", "الوزن", "وزن المنتج", "وزن السلعة"},
     "length": {"item length", "package length", "length", "depth", "item depth",
                "package depth", "depth or longest", "longest side",
@@ -103,12 +118,34 @@ def _record_action_column(headers: Iterable[object]) -> str | None:
 _ATTRIBUTE_ROW_LABELS = {
     "attribute", "attribute name", "attribute path", "issue type",
     "اسم الصفة", "مسار الصفة", "الصفة", "نوع المشكلة",
+    # Fix/missing lists are one row per field to fix or missing
+    # thing (field_to_fix, what_is_missing), so the same product
+    # legitimately repeats; a real 512-row fix list over 301
+    # products produced 830 false duplicate issues.
+    "field to fix", "what is missing", "missing field",
 }
 
 
 def _is_long_format(headers: Iterable[object]) -> bool:
     return any(_normalise_header(header) in _ATTRIBUTE_ROW_LABELS
                for header in headers)
+
+
+# Arabic Seller Central templates carry a second template row after
+# the ABC123 example row: «يجب حذف هذا السطر. استخدم فقط العربية
+# لملء هذا النموذج...» in the SKU cell, everything else empty. It is
+# not a product, so reporting it as four missing values (title,
+# price, quantity, image) only confuses; report it once, as a row to
+# delete before upload, and check the real products around it.
+_INSTRUCTION_ROW_PREFIXES = (
+    "يجب حذف هذا السطر", "يجب حذف هذا الصف",
+    "this row must be deleted", "this row should be deleted",
+    "delete this row",
+)
+
+
+def _is_template_instruction_row(sku: str) -> bool:
+    return sku.casefold().startswith(_INSTRUCTION_ROW_PREFIXES)
 
 
 def _is_partial_or_delete(value: object) -> bool:
@@ -145,7 +182,7 @@ _OTHER_IMAGE_LABELS = {
     # upload-file comparisons list all_file_image_urls.
     "webp", "webp urls", "webp images", "webp image urls",
     "all file image urls", "file image urls", "file images",
-    "صور المنتج", "روابط الصور", "الصور الإضافية",
+    "صور المنتج", "روابط الصور", "الصور الإضافية", "الصور",
     "رابط الصورة الإضافية", "الصورة الإضافية", "رابط صورة إضافية",
     "صورة إضافية", "عنوان url للصورة الإضافية", "عنوان url لصورة إضافية",
     "رابط الصورة الأخرى", "الصورة الأخرى", "رابط صورة أخرى",
@@ -207,12 +244,28 @@ _HEADER_SUFFIXES = {
 # or a quantity.
 _QUALIFIER_PREFIXES = {"catalog", "catalogue", "submitted", "published",
                        "arabic", "english",
+                       # Full-catalog dumps: dimension_length/width/
+                       # height and source_website_price_egp.
+                       "dimension", "dimensions", "source",
                        # Verification lists snapshot the official
                        # export (export_price, export_qty,
                        # export_image_url) and the upload file
                        # itself (xlsm_title).
-                       "export", "xlsm"}
-_QUALIFIER_SUFFIXES = {"catalog", "catalogue", "now", "used", "or",
+                       "export", "xlsm",
+                       # Verification lists snapshot the live page
+                       # price (live_price_egp).
+                       "live",
+                       # Draft/screening lists qualify a value by
+                       # how it was obtained or shown:
+                       # confirmed_height_cm, displayed_price_egp,
+                       # feed_price (the price in the feed).
+                       "confirmed", "displayed", "feed"}
+_QUALIFIER_SUFFIXES = {"catalog", "catalogue", "now", "used", "or", "draft", "feed", "live",
+                       # Draft rows name the replacement value with a
+                       # trailing "new" (amazon_title_new) and a
+                       # snapshot price with "shown"
+                       # (website_price_shown_egp).
+                       "new", "shown",
                        # main_image_url_file: the image as it stands
                        # in the upload file, next to the catalog one.
                        "file"}
@@ -236,7 +289,10 @@ def _header_variants(normalised: str) -> list[str]:
     tokens = normalised.split()
     variants = [normalised]
     stripped = list(tokens)
-    while len(stripped) > 1 and stripped[-1] in _HEADER_SUFFIXES | _QUALIFIER_SUFFIXES:
+    # A prepared channel price names its markup multiplier:
+    # amazon_price_x135 is the Amazon price at website x 1.35.
+    while len(stripped) > 1 and (stripped[-1] in _HEADER_SUFFIXES | _QUALIFIER_SUFFIXES
+                                 or re.fullmatch(r"x\d+", stripped[-1])):
         stripped.pop()
         variants.append(" ".join(stripped))
     while len(stripped) > 1 and stripped[0] in _CHANNEL_PREFIXES | _QUALIFIER_PREFIXES | _PREFERRED_PREFIXES:
@@ -253,6 +309,8 @@ def _field_for_header(header: object) -> str | None:
     if _is_stale_header(header):
         return None
     normalised = _normalise_header(header)
+    if normalised.split()[:2] == ["expected", "url"]:
+        return "image"
     for variant in _header_variants(normalised):
         for field, aliases in ALIASES.items():
             if variant in aliases:
@@ -284,9 +342,15 @@ def _header_priority(header: object) -> int:
     # template carries both.
     raw = str(header or "").strip().lower()
     tokens = _normalise_header(header).split()
+    if tokens == ["name"]:
+        return 4
     if tokens and (tokens[0] == "amazon" or "أمازون" in tokens):
         return 0
     if tokens and tokens[0] in _PREFERRED_PREFIXES:
+        return 1
+    if "new" in tokens:
+        # amazon_title_new / title_new is the replacement being
+        # prepared, so it wins over a plain column like new_title.
         return 1
     if tokens and (tokens[0] == "xlsm" or tokens[-1] == "file"):
         # The value as it stands in the upload file (xlsm_title,
@@ -295,6 +359,12 @@ def _header_priority(header: object) -> int:
         return 1
     if tokens and (tokens[0] in _CHANNEL_PREFIXES or "الموقع" in tokens):
         return 5
+    if tokens and tokens[0] == "expected":
+        # The URL the prepared image will have once uploaded beats
+        # the local path it travels as before upload.
+        return 3
+    if tokens and tokens[0] in {"local", "white"}:
+        return 4
     if tokens and tokens[0] == "submitted":
         # What was actually submitted beats export/catalog snapshots
         # of the same field (an export image column can be empty
@@ -373,12 +443,19 @@ def _is_attribute_row(row: Iterable[object]) -> bool:
 
 
 def load_rows(path: str | Path) -> list[dict[str, object]]:
-    """Load CSV, XLSX, or XLSM and locate the most plausible header row."""
+    """Load CSV, TSV/TXT, XLSX, or XLSM and locate the header row."""
     path = Path(path)
     suffix = path.suffix.lower()
-    if suffix == ".csv":
+    if suffix in {".csv", ".tsv", ".txt"}:
+        # Seller Central's All Listings Report downloads as a
+        # tab-delimited .txt; a .csv saved from it keeps the tabs.
         with path.open(newline="", encoding="utf-8-sig") as handle:
-            sheets = [list(csv.reader(handle))]
+            sample = handle.read(8192)
+            handle.seek(0)
+            first_line = sample.splitlines()[0] if sample.splitlines() else ""
+            delimiter = "\t" if suffix in {".tsv", ".txt"} or \
+                first_line.count("\t") > first_line.count(",") else ","
+            sheets = [list(csv.reader(handle, delimiter=delimiter))]
     elif suffix in {".xlsx", ".xlsm"}:
         from openpyxl import load_workbook
 
@@ -390,7 +467,7 @@ def load_rows(path: str | Path) -> list[dict[str, object]]:
                   for sheet in workbook.worksheets]
         workbook.close()
     else:
-        raise ValueError("Supported formats: .csv, .xlsx, .xlsm")
+        raise ValueError("Supported formats: .csv, .tsv, .txt, .xlsx, .xlsm")
 
     raw: list[list[object]] = []
     header_index = None
@@ -401,6 +478,15 @@ def load_rows(path: str | Path) -> list[dict[str, object]]:
             if score > best_score:
                 best_score, header_index, raw = score, index, sheet_rows
     if header_index is None or best_score == 0:
+        # Sellers keep already-uploaded / excluded SKUs as a plain
+        # one-SKU-per-line list with no header row at all. That is
+        # checkable (SKU uniqueness), not an unreadable file.
+        values = [str(row[0]).strip() for sheet_rows in sheets
+                  for row in sheet_rows
+                  if len(row) == 1 and str(row[0] or "").strip()]
+        if len(values) >= 2 and all(not any(ch.isspace() for ch in value)
+                                     for value in values):
+            return [{"sku": value} for value in values]
         raise ValueError("Could not find a listing header row")
 
     headers = [str(value).strip() if value is not None else "" for value in raw[header_index]]
@@ -437,7 +523,27 @@ def load_rows(path: str | Path) -> list[dict[str, object]]:
     return rows
 
 
-_PLACEHOLDERS = {"-", "–", "—", "−", "n/a", "na", "none", "null", "nan"}
+_TITLE_STOPWORDS = {
+    "and", "with", "for", "the", "of", "in", "on", "by", "per",
+    "from", "to", "or", "an", "at", "as", "is", "are",
+    "على", "إلى", "الى", "في", "من", "عن", "مع", "ذو", "ذات",
+    "بين", "عند", "بعد", "قبل", "غير", "أو", "او", "ثم",
+}
+
+
+_PLACEHOLDERS = {"-", "–", "—", "−", "n/a", "na", "none", "null", "nan",
+                 # Arabic evidence cells say the value is unknown:
+                 # «لا يوجد» (none) / «غير مذكور» (not stated).
+                 "لا يوجد", "لا توجد", "غير مذكور", "غير مذكورة",
+                 "غير معروف", "غير معروفة", "لا شيء"}
+# Preparation files put a status note in the image cell when no
+# image exists yet («لم تُصنع — محجوب بيانات», «مرفوضة — محتاجة
+# تصوير على أبيض», "not made yet - blocked"). That is a missing
+# image, not an invalid URL.
+_STATUS_NOTE_PREFIXES = (
+    "لم تُصنع", "لم تصنع", "مرفوضة", "مرفوض", "نظيفة",
+    "not made", "not yet made", "rejected", "clean",
+)
 # Script-generated working files leak Python placeholders for an
 # unknown range, e.g. a dimension cell holding "(None, None)".
 _PLACEHOLDER_TUPLE = re.compile(
@@ -450,15 +556,71 @@ def _text(value: object) -> str:
     text = "" if value is None else str(value).strip()
     if text.casefold() in _PLACEHOLDERS or _PLACEHOLDER_TUPLE.match(text.casefold()):
         return ""
+    # «غير مذكور؛ معروض بجانب آخر» still states no value.
+    for placeholder in _PLACEHOLDERS:
+        if text.casefold().startswith(placeholder) and \
+                text[len(placeholder):len(placeholder) + 1] in "؛;,،(":
+            return ""
+    for prefix in _STATUS_NOTE_PREFIXES:
+        rest = text[len(prefix):].lstrip() if text.casefold().startswith(prefix) else ""
+        # «مرفوضة بصريًا: …» / «مرفوضة كلها: …» put one adverb
+        # between the status word and its separator.
+        if rest and (rest[0] in "؛;,،(—–-:"
+                     or re.match(r"^\S+\s*[:：—–-]", rest)):
+            return ""
     return text
 
 
+_ARABIC_NUMBER_WORDS = {
+    "واحد": 1, "واحدة": 1, "اثنان": 2, "اثنين": 2, "اتنين": 2,
+    "ثلاثة": 3, "ثلاث": 3, "أربعة": 4, "اربعة": 4, "أربع": 4,
+    "خمسة": 5, "خمس": 5, "ستة": 6, "ست": 6, "سبعة": 7, "سبع": 7,
+    "ثمانية": 8, "ثماني": 8, "تسعة": 9, "تسع": 9, "عشرة": 10, "عشر": 10,
+    "عشرون": 20, "ثلاثون": 30, "أربعون": 40, "خمسون": 50,
+    "ستون": 60, "سبعون": 70, "ثمانون": 80, "تسعون": 90,
+    "مائة": 100, "مئة": 100,
+}
+_UNIT_WORDS = re.compile(
+    r"\b(?:egp|kg|g|cm|mm|m)\b|كيلوجرام|كيلوغرام|كجم|كيلو|"
+    r"سنتيمتر|سنتي|سم|متر|جرام|غرام|جم|جنيه|قطعة|قطع|حوالي|تقريبًا|تقريبا",
+    re.IGNORECASE)
+
+
 def _number(value: object) -> float | None:
-    text = _text(value).replace(",", "").replace("EGP", "").replace("جنيه", "").strip()
+    # Evidence cells carry the unit (and sometimes an approximation
+    # or an Arabic number word): «حوالي 12 كجم (وزن تقريبي)»,
+    # «ثمانية كيلوجرام», «40 سم». The number is still the value.
+    text = _text(value).translate(str.maketrans("٠١٢٣٤٥٦٧٨٩", "0123456789"))
+    text = re.sub(r"\([^)]*\)", " ", text)
+    text = _UNIT_WORDS.sub(" ", text.replace(",", ""))
+    text = re.sub(r"\s+", " ", text).strip()
+    if text in _ARABIC_NUMBER_WORDS:
+        return float(_ARABIC_NUMBER_WORDS[text])
     try:
         return float(text)
     except ValueError:
         return None
+
+
+# Source-catalog exports carry parent products and their variations
+# (WooCommerce "parent" / «الأب», holding the parent SKU or "id:123").
+# Variations legitimately share the parent's name, so a shared title
+# inside one parent family is not a duplicated listing.
+_PARENT_LABELS = {"parent", "parent id", "parent sku", "parent product id",
+                  "الأب", "الاب"}
+_ID_LABELS = {"id", "product id", "المعرف"}
+
+
+def _parent_column(headers: Iterable[object]) -> str | None:
+    for header in headers:
+        if _normalise_header(header) in _PARENT_LABELS:
+            return str(header)
+    return None
+
+
+def _identifier(value: object) -> str:
+    text = _text(value).casefold()
+    return text[3:].strip() if text.startswith("id:") else text
 
 
 def check_rows(rows: list[Mapping[str, object]]) -> list[Issue]:
@@ -471,12 +633,96 @@ def check_rows(rows: list[Mapping[str, object]]) -> list[Issue]:
     relaxed = [_is_partial_or_delete(row.get(action_column)) if action_column else False
                for row in rows]
     long_format = _is_long_format(rows[0].keys())
+    # A partial import file (e.g. a WooCommerce dimension update:
+    # ID, SKU, width, height) carries an identifier plus only the
+    # optional fields being changed and none of the full-listing
+    # columns, so those must not be demanded; present values and
+    # SKU uniqueness are still checked.
+    # The same holds for a media-upload list (SKU plus the image
+    # columns being uploaded, no title/price/quantity) and for an
+    # examined/screening list (SKU, a snapshot price, and a
+    # status/verdict with its reason): present values and SKU
+    # uniqueness are checked, full-listing columns are not demanded.
+    normalised_headers = {_normalise_header(header) for header in rows[0].keys()}
+    # A census / missing-models list is the same screening shape
+    # with the title and prepared price it does carry: a bucket
+    # saying why each model is blocked and a needed column saying
+    # what is still missing, and no image or quantity column.
+    examined_list = (bool(normalised_headers
+                          & {"status", "verdict", "bucket", "result",
+                             "fetch status"})
+                     and bool(normalised_headers
+                              & {"reason", "needed", "what is needed",
+                                 "evidence", "evidence short", "note",
+                                 "block or note"})
+                     and "quantity" not in fields
+                     # An inspection list may carry the image as a
+                     # status column next to its verdict and
+                     # block_or_note; that is still screening, not
+                     # an upload file. A present image URL/path is
+                     # still validated below.
+                     and ("image" not in fields
+                          or "block or note" in normalised_headers))
+    # A multi-size screening list (SKU, the sizes a model comes in,
+    # composite per-size prices, and a note/evidence/action column)
+    # records why a model is held for one-size-per-listing; it is
+    # not an upload file missing image/price/quantity columns. A
+    # blank SKU there is still reported.
+    multi_size_list = (bool(normalised_headers & {"sizes", "sizes cm"})
+                       and bool(normalised_headers
+                                & {"note", "evidence", "action",
+                                   "price per size"})
+                       and not any(field in fields
+                                   for field in ("image", "quantity")))
+    # Preparation/draft rows (the title/price/image being prepared,
+    # with evidence, the source product URL, a verdict, or a
+    # pending-before-upload note) set stock in the upload template,
+    # so a missing quantity column there is the stage, not a
+    # defect. Title/price/image are still demanded and checked.
+    preparation_list = bool(normalised_headers
+                            & {"evidence", "product url", "verdict",
+                               "block or note", "pending before upload",
+                               "pending owner decision", "pending"})
+    # A SKU-only list (already-uploaded / excluded SKUs) is checked
+    # for SKU uniqueness; it never claimed the listing columns.
+    sku_only_list = set(fields) == {"sku"} and not other_image_columns
+    # Seller Central's All Listings Report is a snapshot of what is
+    # live (listing-id/«رقم-العرض», asin1, status/«الحالة»), not an
+    # upload file, and Amazon leaves its image-url column blank for
+    # every row. Demanding an image there reports thousands of
+    # false missing images; the fields it does carry (SKU, title,
+    # price, quantity, duplicates) are still checked, and an image
+    # URL that is present is still validated.
+    all_listings_report = (
+        bool(normalised_headers & {"asin1", "asin", "listing id", "رقم العرض"})
+        and bool(normalised_headers & {"status", "الحالة", "add delete",
+                                       "إضافة حذف"}))
+    # A dimension-import template may also carry a "Sale price"
+    # column, empty on the rows whose price is not changing and
+    # filled on the one whose is; identifier plus the fields being
+    # changed (dimensions/weight/image, and that price) is still a
+    # partial import, not a listing file missing its title,
+    # quantity, and image columns. Present values are checked.
+    if ("sku" in fields
+            and not any(field in fields for field in ("title", "quantity"))
+            and (any(field in fields for field in ("weight", "image", *DIMENSIONS))
+                 or other_image_columns)
+            or ("sku" in fields and examined_list)
+            or ("sku" in fields and multi_size_list)
+            or sku_only_list):
+        relaxed = [True] * len(rows)
     issues: list[Issue] = []
 
     # A file made only of partial-update/delete rows, or a long-format
     # attribute report/audit, may legitimately omit the full-listing
     # columns altogether; only the SKU is required.
     required_columns = ("sku",) if all(relaxed) or long_format else REQUIRED
+    if all_listings_report and not all(relaxed):
+        required_columns = tuple(field for field in required_columns
+                                 if field != "image")
+    if preparation_list and not all(relaxed):
+        required_columns = tuple(field for field in required_columns
+                                 if field != "quantity")
     for field in required_columns:
         if field not in fields:
             issues.append(Issue(1, "", field, "missing_column", f"العمود المطلوب غير موجود: {field}.", f"Required column is missing: {field}."))
@@ -484,6 +730,11 @@ def check_rows(rows: list[Mapping[str, object]]) -> list[Issue]:
     sku_rows: dict[str, list[int]] = defaultdict(list)
     title_rows: dict[str, list[int]] = defaultdict(list)
     seen_titles: set[tuple[str, str]] = set()
+    parent_column = _parent_column(rows[0].keys())
+    id_columns = [str(header) for header in rows[0].keys()
+                  if _normalise_header(header) in _ID_LABELS]
+    row_identifiers: dict[int, set[str]] = {}
+    row_parent: dict[int, str] = {}
 
     for offset, row in enumerate(rows, start=2):
         is_relaxed = relaxed[offset - 2] or long_format
@@ -492,15 +743,28 @@ def check_rows(rows: list[Mapping[str, object]]) -> list[Issue]:
                   for field, columns in field_columns.items()}
         sku = _text(values.get("sku"))
         title = _text(values.get("title"))
+        if _is_template_instruction_row(sku):
+            issues.append(Issue(offset, "", "sku", "template_instruction_row",
+                                "هذا صف تعليمات من قالب أمازون وليس منتجًا؛ احذفه قبل الرفع.",
+                                "This is an Amazon template instruction row, not a product; delete it before upload."))
+            continue
         # In a long-format report the same product repeats once per
         # attribute; that is not a duplicated listing.
         if sku and not long_format:
             sku_rows[sku.casefold()].append(offset)
         if title and not long_format:
             title_rows[re.sub(r"\s+", " ", title.casefold())].append(offset)
+        identifiers = {_identifier(sku)} if sku else set()
+        identifiers.update(_identifier(row.get(column)) for column in id_columns)
+        row_identifiers[offset] = {value for value in identifiers if value}
+        row_parent[offset] = _identifier(row.get(parent_column)) if parent_column else ""
 
         for field in REQUIRED:
             if is_relaxed and field != "sku":
+                continue
+            if all_listings_report and field == "image":
+                continue
+            if preparation_list and field == "quantity":
                 continue
             if field in fields and not _text(values.get(field)):
                 issues.append(Issue(offset, sku, field, "missing_value", f"قيمة مطلوبة ناقصة: {field}.", f"Required value is missing: {field}."))
@@ -516,7 +780,11 @@ def check_rows(rows: list[Mapping[str, object]]) -> list[Issue]:
         title_key = (sku.casefold(), re.sub(r"\s+", " ", title.casefold()))
         if title and not (long_format and title_key in seen_titles):
             seen_titles.add(title_key)
-            words = [w.casefold() for w in re.findall(r"[\w\u0600-\u06ff]+", title) if len(w) > 2]
+            # Grammar repeats stopwords ("with", "and", «على»,
+            # «إلى») in ordinary titles; only a repeated content
+            # word is keyword stuffing worth reporting.
+            words = [w.casefold() for w in re.findall(r"[\w\u0600-\u06ff]+", title)
+                     if len(w) > 2 and w.casefold() not in _TITLE_STOPWORDS]
             repeated = [word for word, count in Counter(words).items() if count > 1]
             if repeated:
                 issues.append(Issue(offset, sku, "title", "repeated_title_words", f"كلمات مكررة في العنوان: {', '.join(repeated)}.", f"Repeated title words: {', '.join(repeated)}."))
@@ -526,21 +794,31 @@ def check_rows(rows: list[Mapping[str, object]]) -> list[Issue]:
         image = _text(values.get("image"))
         if image:
             parsed = urlparse(image)
-            if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+            # Preparation files carry the main image as a local file
+            # path before it is uploaded; that is a real image at
+            # that stage, not an invalid URL.
+            local_path = (parsed.scheme not in {"http", "https"}
+                          and ("/" in image or "\\" in image)
+                          and image.lower().endswith(
+                              (".jpg", ".jpeg", ".png", ".webp", ".gif")))
+            if not local_path and (parsed.scheme not in {"http", "https"} or not parsed.netloc):
                 issues.append(Issue(offset, sku, "image", "invalid_image_url", "رابط الصورة الرئيسية غير صالح.", "Main image URL is invalid."))
-            elif parsed.path.lower().endswith(".webp"):
+            elif image.lower().split("?")[0].endswith(".webp"):
                 issues.append(Issue(offset, sku, "image", "webp_main_image", "الصورة الرئيسية WebP؛ استخدم JPG أو PNG عند الحاجة.", "Main image is WebP; use JPG or PNG when required."))
 
         # Additional images are optional, so empty cells are fine; any
         # URL that is present gets the same checks as the main image.
         # Working files often pack several URLs into one cell separated
-        # by "|" or ";" (``image_urls``, ``other_images``); check every
+        # by "|" or ";" (``image_urls``, ``other_images``), and
+        # WooCommerce exports separate gallery URLs with commas;
+        # check every
         # URL, but report each problem once per column and row.
         for column in other_image_columns:
             cell = _text(row.get(column))
             if not cell:
                 continue
-            urls = [part.strip() for part in re.split(r"[|;\n]", cell) if part.strip()]
+            urls = [part.strip() for part in
+                    re.split(r"[|;\n]|,\s*(?=https?://)", cell) if part.strip()]
             invalid = [url for url in urls
                        if urlparse(url).scheme not in {"http", "https"}
                        or not urlparse(url).netloc]
@@ -569,6 +847,19 @@ def check_rows(rows: list[Mapping[str, object]]) -> list[Issue]:
     for title, locations in title_rows.items():
         if len(locations) > 1:
             for row_number in locations:
-                issues.append(Issue(row_number, "", "title", "duplicate_title", "عنوان المنتج مكرر في الملف.", "Product title is duplicated in the file."))
+                # A variation sharing its parent's title (or siblings
+                # sharing a parent) is one product family, not a
+                # duplicated listing; flag only unlinked duplicates.
+                linked = any(
+                    other != row_number and (
+                        (row_parent[row_number]
+                         and row_parent[row_number] in row_identifiers[other])
+                        or (row_parent[other]
+                            and row_parent[other] in row_identifiers[row_number])
+                        or (row_parent[row_number]
+                            and row_parent[row_number] == row_parent[other]))
+                    for other in locations)
+                if not linked:
+                    issues.append(Issue(row_number, "", "title", "duplicate_title", "عنوان المنتج مكرر في الملف.", "Product title is duplicated in the file."))
 
     return sorted(issues, key=lambda issue: (issue.row, issue.field, issue.code))
