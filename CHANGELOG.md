@@ -1,5 +1,117 @@
 # Changelog
 
+## 0.3.3
+
+- Recognise draft rows, multi-size screening lists, and image
+  status notes: draft/preparation rows name the prepared title
+  `amazon_title_new` (a trailing "new" marks the replacement, like
+  `new_title`) and carry `evidence` / `product_url` instead of a
+  quantity, which is set in the upload template, so quantity is
+  no longer demanded there while title, price, and image still
+  are. An examined list may explain itself with `evidence` next
+  to `status`, `result`, or `fetch_status` (a live re-check, its
+  snapshot price blank where the fetch failed), and an inspection
+  list may carry the image as a status column next to its
+  `verdict` and `block_or_note`. A multi-size screening list
+  (SKU, `sizes`, composite per-size prices, and a
+  note/evidence/action column) is checked on the values present
+  instead of being demanded image/price/quantity columns, while
+  a blank SKU there is still reported. `displayed_price_egp`,
+  `website_price_shown_egp`, `feed_price`, and
+  `confirmed_height_cm` are recognised, a price carrying its
+  currency unit ("2640.00 EGP") parses as a number, and an image
+  cell holding a status note («لم تُصنع — …», «مرفوضة بصريًا:
+  …», «نظيفة (من الصورة الرئيسية)») counts as a missing image,
+  not an invalid URL. Found by running the checker on the
+  batch draft rows, examined lists, multi-size lists, and
+  inspection sheet from the previous days' catalog work.
+
+
+- Recognise census / missing-models lists and plain SKU lists: a
+  census sheet (SKU, name, prepared price, category, a `bucket`
+  saying why each model is blocked, and a `needed` column saying
+  what is still missing) carries no image or quantity column, so
+  those are no longer demanded while the title, price, and SKU
+  uniqueness it does carry are still checked. A plain
+  one-SKU-per-line `.txt` with no header row (the already-uploaded
+  / excluded SKUs a seller keeps between batches) is read as a
+  SKU list and checked for duplicates instead of being rejected
+  as a file with no listing header. Found by running the checker
+  on the day's census sheets and excluded-SKU list.
+
+- Read Seller Central's All Listings Report: it downloads as a
+  tab-delimited `.txt` (`.tsv`, or a `.csv` that kept the tabs),
+  with Arabic headers on Amazon.eg (`اسم-المنتج`, `sku-البائع`,
+  `السعر`, `الكمية`, `الحالة`). It is a snapshot of what is live,
+  not an upload file, and Amazon leaves its `image-url` column
+  blank for every row, so a blank image there is no longer
+  reported thousands of times; SKU, title, price, quantity, and
+  duplicates are still checked, and an image URL that is present
+  is still validated. A dimension import that also carries a
+  `Sale price` column (empty where the price is not changing) is
+  likewise a partial import, not a listing file missing its
+  title, quantity, and image columns. Found by running the
+  checker on a real 2,288-listing All Listings Report and the
+  day's size-import sheet. Repeated-title-word checks also
+  ignore stopwords ("with", "and", «على», «إلى»), which ordinary
+  titles repeat grammatically; on that same report they were
+  most of 941 repeated-word notes.
+
+- Recognise big-batch preparation files: `amazon_price_x135` is
+  the prepared Amazon price (markup multiplier suffix) and wins
+  over `website_price`, `website_price_live` is a price, and the
+  prepared main white-background image travels as a local path
+  (`local_white` / `white_local` / `local_white_image`, accepted
+  as an image at that stage) next to the URL it will have once
+  uploaded (`expected_url`,
+  `expected_url_verify_200_before_amazon_upload`, which wins).
+  A media-upload list (SKU plus image columns only) and an
+  examined/screening list (SKU, a snapshot price, and a
+  status/verdict with its reason) are checked on the values
+  present and SKU uniqueness, not demanded the full-listing
+  columns. Found by running the checker on the day's big-batch
+  upload files, processing summaries, audits, draft rows,
+  media-upload lists, and examined lists.
+
+- Recognise verification and fix lists and partial imports:
+  `price_feed` and `live_price_egp` are prices, a fix list with
+  `field_to_fix` / `what_is_missing` is one row per field (not
+  duplicate SKUs/titles), and a partial import carrying only an
+  identifier plus the dimensions/weight being changed is not
+  demanded the full-listing columns. Arabic evidence cells
+  «لا يوجد» / «غير مذكور» count as unknown rather than invalid
+  numbers, and unit/approximate/Arabic-word values such as
+  «حوالي 12 كجم» and «ثمانية كيلوجرام» parse as numbers. Found by
+  running the checker on the day's upload files, verification
+  lists, a 512-row fix list, and a dimension import.
+
+- Recognise the template instruction row in Arabic Seller Central
+  templates: after the ABC123 example row, the template carries a
+  row whose SKU cell says «يجب حذف هذا السطر. استخدم فقط العربية
+  لملء هذا النموذج...» with everything else empty. It is not a
+  product, so it is no longer reported as four missing values
+  (title, price, quantity, image); it is reported once as
+  `template_instruction_row` — a row to delete before upload — and
+  the real products around it are checked normally. The English
+  wording ("This row must be deleted...") is recognised too. Found
+  by running the checker on Amazon's own blank category templates
+  and processing summaries.
+
+- Recognise source-catalog exports listings are prepared from:
+  WooCommerce `name` (below an explicit title column) and
+  `stock_qty`, the Arabic WooCommerce export's «سعر التخفيض» /
+  «السعر الافتراضي» prices and «الصور» gallery, full-catalog
+  `dimension_length`/`dimension_width`/`dimension_height` and
+  `source_website_price_egp`, and `english_item_name_draft`.
+  Gallery cells separated by commas (WooCommerce `Images`) are
+  checked URL by URL, not as one string. Variations sharing their
+  parent's name (`parent` / «الأب» column) are one product family,
+  not duplicate titles; unlinked duplicate titles are still
+  flagged. Found by running the checker over every real Amazon
+  working file plus the source exports behind them: 4,751 titles
+  in one merged export had gone unchecked behind a false
+  "missing title column" note.
+
 ## 0.3.2
 
 - Recognise sellers' working-spreadsheet column names, not only Amazon
