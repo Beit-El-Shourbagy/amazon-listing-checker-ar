@@ -514,8 +514,388 @@ class PerRowFallbackTests(unittest.TestCase):
         self.assertEqual(check_rows(rows), [])
 
 
+class TemplateInstructionRowTests(unittest.TestCase):
+    # Arabic Seller Central templates carry a second template row
+    # after the ABC123 example: «يجب حذف هذا السطر. استخدم فقط
+    # العربية لملء هذا النموذج...» in the SKU cell, everything else
+    # empty. It is not a product, so it must not be reported as four
+    # missing values; it is reported once, as a row to delete before
+    # upload, and the real products around it are checked normally.
+    def test_arabic_instruction_row_reported_once(self):
+        rows = [
+            {"SKU": "يجب حذف هذا السطر. استخدم فقط العربية لملء هذا النموذج، "
+                    "مع استثناءات قليلة حيث يتعذّر استخدام العربية.",
+             "اسم السلعة": "", "سعر البيع": "", "الكمية (EG)": "",
+             "عنوان URL الرئيسي للصورة": ""},
+            {"SKU": "SHB-1", "اسم السلعة": "نجفة ذهبية", "سعر البيع": 1000,
+             "الكمية (EG)": 2,
+             "عنوان URL الرئيسي للصورة": "https://example.com/a.jpg"},
+        ]
+        issues = check_rows(rows)
+        self.assertEqual([(issue.row, issue.code) for issue in issues],
+                         [(2, "template_instruction_row")])
+
+    def test_english_instruction_row_reported_once(self):
+        rows = [{"SKU": "This row must be deleted. Use ENGLISH to fill "
+                        "this template.",
+                 "Title": "", "Price": "", "Quantity": "",
+                 "Main Image URL": ""}]
+        self.assertEqual([issue.code for issue in check_rows(rows)],
+                         ["template_instruction_row"])
+
+
 if __name__ == "__main__":
     unittest.main()
+
+
+class SourceCatalogExportTests(unittest.TestCase):
+    # Listings are often prepared from a source-catalog export
+    # (WooCommerce: Name / stock_qty / comma-separated Images, or the
+    # Arabic export: الاسم / سعر التخفيض / السعر الافتراضي / الصور /
+    # الأب) or a full-catalog dump (dimension_length/width/height,
+    # source_website_price_egp). Those columns were not recognised,
+    # so thousands of titles, prices, dimensions, and gallery images
+    # went unchecked behind false "missing column" notes.
+    def test_name_stock_qty_and_comma_images_are_checked(self):
+        rows = [
+            {"sku": "SHB-1", "name": "نجفة نجفة ذهبية", "sale_price": 1000,
+             "stock_qty": 2, "main_image": "https://example.com/a.jpg",
+             "images": "https://example.com/a.jpg, https://example.com/b.webp"},
+            {"sku": "SHB-2", "name": "أبليك نحاس", "sale_price": 500,
+             "stock_qty": "", "main_image": "https://example.com/c.jpg",
+             "images": "https://example.com/c.jpg, https://example.com/d.jpg"},
+        ]
+        codes = sorted((issue.row, issue.code) for issue in check_rows(rows))
+        self.assertEqual(codes, [(2, "repeated_title_words"),
+                                 (2, "webp_other_image"),
+                                 (3, "missing_value")])
+
+    def test_explicit_title_wins_over_bare_name(self):
+        rows = [{"sku": "SHB-1", "name": "نجفة نجفة", "title": "نجفة ذهبية",
+                 "price": 1000, "quantity": 2,
+                 "main_image": "https://example.com/a.jpg"}]
+        self.assertEqual(check_rows(rows), [])
+
+    def test_arabic_woo_export_price_and_gallery_columns(self):
+        rows = [{"رمز المنتج (SKU)": "SHB-1", "الاسم": "نجفة ذهبية",
+                 "سعر التخفيض": "", "السعر الافتراضي": 900, "المخزون": 2,
+                 "الصور": "https://example.com/a.jpg, https://example.com/b.webp",
+                 "رابط الصورة الرئيسية": "https://example.com/a.jpg"}]
+        codes = [issue.code for issue in check_rows(rows)]
+        self.assertEqual(codes, ["webp_other_image"])
+
+    def test_dimension_and_source_qualifiers_are_recognised(self):
+        rows = [{"sku": "SHB-1", "title": "نجفة ذهبية",
+                 "source_website_price_egp": 1000, "quantity": 2,
+                 "main_image": "https://example.com/a.jpg",
+                 "dimension_length": 60, "dimension_width": 10,
+                 "dimension_height": ""}]
+        codes = [issue.code for issue in check_rows(rows)]
+        self.assertEqual(codes, ["incomplete_dimensions"])
+
+    def test_variations_sharing_parent_title_are_not_duplicates(self):
+        base = {"price": 1000, "quantity": 2,
+                "main_image": "https://example.com/a.jpg"}
+        rows = [
+            {"sku": "SHB-1", "name": "أبليك ليد بثلاثة ألوان", "parent": "", **base},
+            {"sku": "SHB-1-C1", "name": "أبليك ليد بثلاثة ألوان",
+             "parent": "SHB-1", **base},
+            {"sku": "SHB-2", "name": "نجفة أمستردام", "parent": "", **base},
+            {"sku": "SHB-3", "name": "نجفة أمستردام", "parent": "", **base},
+        ]
+        duplicates = [issue.row for issue in check_rows(rows)
+                      if issue.code == "duplicate_title"]
+        self.assertEqual(duplicates, [4, 5])
+
+
+class VerificationAndFixListTests(unittest.TestCase):
+    # Verification lists snapshot prices from a feed or the live page
+    # (price_feed, live_price_egp); fix lists carry one row per field
+    # to fix (field_to_fix / what_is_missing), so SKU and title repeat
+    # legitimately; a partial import file carries only an identifier
+    # and the dimensions being changed. Arabic evidence cells say
+    # «لا يوجد» / «غير مذكور» for unknown, and weights arrive as
+    # «حوالي 12 كجم» or «ثمانية كيلوجرام».
+    def test_feed_and_live_prices_are_checked(self):
+        for header in ("price_feed", "live_price_egp"):
+            row = {"sku": "A-1", "title": "نجفة ذهبية", header: "0",
+                   "quantity": 2,
+                   "main_image": "https://example.com/a.jpg"}
+            codes = [(i.field, i.code) for i in check_rows([row])]
+            self.assertEqual(codes, [("price", "invalid_number")], header)
+            # A feed price may carry its currency unit: "2640.00 EGP".
+            row[header] = "2640.00 EGP"
+            self.assertEqual(check_rows([row]), [], header)
+
+    def test_fix_lists_are_long_format(self):
+        for header in ("field_to_fix", "what_is_missing"):
+            rows = [
+                {"sku": "A-1", "name": "نجفة نجفة ذهبية", header: "الارتفاع"},
+                {"sku": "A-1", "name": "نجفة نجفة ذهبية", header: "العرض"},
+                {"sku": "A-2", "name": "أبليك نحاس", header: "اللون"},
+            ]
+            codes = [(i.row, i.code) for i in check_rows(rows)]
+            self.assertEqual(codes, [(2, "repeated_title_words")], header)
+
+    def test_partial_import_only_checks_present_fields(self):
+        rows = [
+            {"ID": 1, "SKU": "A-1", "العرض (سنتيميتر)": "40",
+             "الارتفاع (سنتيميتر)": "160"},
+            {"ID": 2, "SKU": "A-2", "العرض (سنتيميتر)": "0",
+             "الارتفاع (سنتيميتر)": "20"},
+        ]
+        codes = [(i.row, i.field, i.code) for i in check_rows(rows)]
+        self.assertEqual(codes, [(3, "width", "invalid_number")])
+
+    def test_arabic_unknown_and_unit_values(self):
+        base = {"price": 1000,
+                "main_image": "https://example.com/a.jpg"}
+        rows = [
+            {"sku": "A-1", "title": "نجفة ذهبية", "quantity": 2,
+             "weight_ar": "لا يوجد", **base},
+            {"sku": "A-2", "title": "أبليك نحاس", "quantity": 2,
+             "weight_ar": "حوالي 12 كجم (وزن تقريبي)", **base},
+            {"sku": "A-3", "title": "مصباح مكتب", "quantity": 2,
+             "weight_ar": "ثمانية كيلوجرام", **base},
+            {"sku": "A-4", "title": "ثريا كريستال",
+             "quantity_ar": "غير مذكور", **base},
+        ]
+        codes = [(i.row, i.field, i.code) for i in check_rows(rows)]
+        self.assertEqual(codes, [(5, "quantity", "missing_value")])
+
+    # Big-batch preparation files (2026-12-25): the prepared Amazon
+    # price is ``amazon_price_x135`` next to ``website_price``, the
+    # main white-background image travels as ``local_white`` /
+    # ``white_local`` (a local path) and ``expected_url`` /
+    # ``expected_url_verify_200_before_amazon_upload`` (its future
+    # URL), a media-upload list carries only SKU + image columns,
+    # and an examined/screening list carries SKU, the live website
+    # price (``website_price_live``) and a status/verdict + reason.
+    def test_multiplier_and_live_suffix_prices_are_checked(self):
+        row = {"sku": "A-1", "title": "نجفة ذهبية", "website_price": 1000,
+               "amazon_price_x135": "0", "quantity": 2,
+               "main_image": "https://example.com/a.jpg"}
+        codes = [(i.field, i.code) for i in check_rows([row])]
+        self.assertEqual(codes, [("price", "invalid_number")])
+        row = {"sku": "A-1", "title": "نجفة ذهبية",
+               "website_price_live": "0", "quantity": 2,
+               "main_image": "https://example.com/a.jpg"}
+        codes = [(i.field, i.code) for i in check_rows([row])]
+        self.assertEqual(codes, [("price", "invalid_number")])
+
+    def test_white_and_expected_image_columns_are_checked(self):
+        base = {"sku": "A-1", "title": "نجفة ذهبية", "price": 1000,
+                "quantity": 2}
+        for header, value in (
+                ("local_white", "/tmp/prepared/A-1-main-white.jpg"),
+                ("white_local", "/tmp/prepared/A-1-main-white.jpg"),
+                ("local_white_image", "/tmp/prepared/A-1-main-white.jpg"),
+                ("expected_url", "https://example.com/A-1-main-white.jpg"),
+                ("expected_url_verify_200_before_amazon_upload",
+                 "https://example.com/A-1-main-white.jpg")):
+            self.assertEqual(check_rows([{**base, header: value}]), [], header)
+        # The expected URL wins over the local path, so a WebP there
+        # is still reported.
+        row = {**base, "local_white": "/tmp/prepared/A-1-main-white.jpg",
+               "expected_url": "https://example.com/A-1-main-white.webp"}
+        codes = [(i.field, i.code) for i in check_rows([row])]
+        self.assertEqual(codes, [("image", "webp_main_image")])
+
+    def test_media_upload_list_only_checks_present_fields(self):
+        rows = [
+            {"sku": "A-1", "local_white_image": "/tmp/A-1.jpg",
+             "upload_as_filename": "A-1-main-white.jpg",
+             "expected_url_verify_200_before_amazon_upload":
+                 "https://example.com/A-1-main-white.jpg"},
+            {"sku": "A-1", "local_white_image": "/tmp/A-1.jpg",
+             "upload_as_filename": "A-1-main-white.jpg",
+             "expected_url_verify_200_before_amazon_upload":
+                 "https://example.com/A-1-main-white.webp"},
+        ]
+        codes = [(i.row, i.field, i.code) for i in check_rows(rows)]
+        self.assertEqual(codes, [(2, "sku", "duplicate_sku"),
+                                 (3, "image", "webp_main_image"),
+                                 (3, "sku", "duplicate_sku")])
+
+    def test_examined_list_only_checks_present_fields(self):
+        for marker in ("status", "verdict"):
+            rows = [
+                {"sku": "A-1", "website_price_live": 1000,
+                 marker: "ready", "reason": ""},
+                {"sku": "A-2", "website_price_live": "0",
+                 marker: "blocked", "reason": "لا يوجد سعر"},
+            ]
+            codes = [(i.row, i.field, i.code) for i in check_rows(rows)]
+            self.assertEqual(codes, [(3, "price", "invalid_number")], marker)
+
+    def test_all_listings_report_txt_is_checked(self):
+        # Seller Central's All Listings Report is a tab-delimited
+        # .txt snapshot (Arabic headers on Amazon.eg), and Amazon
+        # leaves its image-url column blank for every row, so a
+        # blank image there is the report's shape, not 2,000 missing
+        # images. Title/price/quantity/SKU are still checked.
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "All_Listings_Report.txt"
+            path.write_text(
+                "اسم-المنتج\tرقم-العرض\tsku-البائع\tالسعر\tالكمية\timage-url\tasin1\tالحالة\n"
+                "نجفة ذهبية\tL1\tA-1\t1000\t2\t\tB000000001\tActive\n"
+                "\tL2\tA-2\t0\t2\t\tB000000002\tInactive\n",
+                encoding="utf-8-sig")
+            rows = load_rows(path)
+            self.assertEqual(len(rows), 2)
+            codes = [(i.row, i.field, i.code) for i in check_rows(rows)]
+            self.assertEqual(codes, [(3, "price", "invalid_number"),
+                                     (3, "title", "missing_value")])
+
+    def test_english_all_listings_report_headers(self):
+        rows = [{"item-name": "Lamp", "listing-id": "L1",
+                 "seller-sku": "A-1", "price": "10", "quantity": "2",
+                 "image-url": "", "asin1": "B000000001",
+                 "status": "Active"}]
+        self.assertEqual(check_rows(rows), [])
+
+    def test_partial_import_with_empty_sale_price_column(self):
+        # A WooCommerce dimension import template carries a
+        # "Sale price" column the size update leaves empty on the rows whose price is not changing (one row
+        # may carry the new price); it is still a partial import,
+        # not a listing file with a missing price on every row.
+        rows = [
+            {"ID": "101", "SKU": "A-1", "Length (cm)": "100",
+             "Width (cm)": "100", "Height (cm)": "100", "Sale price": ""},
+            {"ID": "102", "SKU": "A-2", "Length (cm)": "60",
+             "Width (cm)": "60", "Height (cm)": "40", "Sale price": "4950"},
+        ]
+        self.assertEqual(check_rows(rows), [])
+
+
+    def test_repeated_stopwords_are_not_title_stuffing(self):
+        # Live titles repeat "with"/"and" (and Arabic «مع»/«و»)
+        # grammatically; only a repeated content word is stuffing.
+        rows = [{"SKU": "A-1", "Price": 10, "Quantity": 1,
+                 "Main Image URL": "https://example.com/a.jpg",
+                 "Title": "Lamp with Bulb and Shade with Remote مع ريموت مع لمبة"},
+                {"SKU": "A-2", "Price": 10, "Quantity": 1,
+                 "Main Image URL": "https://example.com/b.jpg",
+                 "Title": "Lamp Lamp with Remote"}]
+        codes = [(i.row, i.code, i.message_en) for i in check_rows(rows)]
+        self.assertEqual(codes, [(3, "repeated_title_words",
+                                  "Repeated title words: lamp.")])
+
+    def test_census_list_only_checks_present_fields(self):
+        # A missing-models census (SKU, name, prepared price,
+        # category, a bucket saying why it is blocked, and what is
+        # still needed) is a working list, not an upload file: it
+        # carries no image or quantity column to demand, while the
+        # title and price it does carry are still checked.
+        rows = [
+            {"sku": "A-1", "name": "نجفة ذهبية",
+             "website_price_egp": 1000, "amazon_price_x135": 1350,
+             "category": "نجف كريستال", "bucket": "blocked_type",
+             "needed": "محتاج مقاسات القطعة",
+             "url": "https://example.com/product/a-1/"},
+            {"sku": "A-2", "name": "نجفة نجفة",
+             "website_price_egp": 0, "amazon_price_x135": 0,
+             "category": "نجف كريستال", "bucket": "blocked_type",
+             "needed": "محتاج مقاسات القطعة",
+             "url": "https://example.com/product/a-2/"},
+        ]
+        codes = [(i.row, i.field, i.code) for i in check_rows(rows)]
+        self.assertEqual(codes, [(3, "price", "invalid_number"),
+                                 (3, "title", "repeated_title_words")])
+
+    def test_headerless_sku_list_txt_is_checked(self):
+        # Sellers keep already-uploaded / excluded SKUs as a plain
+        # one-SKU-per-line .txt with no header row. It is checkable
+        # (duplicates), not an unreadable file, and it must not be
+        # demanded title/price/quantity/image columns.
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "excluded-uploaded-skus.txt"
+            path.write_text("A-1\nA-2\nA-1\n", encoding="utf-8")
+            rows = load_rows(path)
+            self.assertEqual(len(rows), 3)
+            codes = [(i.row, i.field, i.code) for i in check_rows(rows)]
+            self.assertEqual(codes, [(2, "sku", "duplicate_sku"),
+                                     (4, "sku", "duplicate_sku")])
+
+    def test_sku_only_column_is_a_working_list(self):
+        rows = [{"sku": "A-1"}, {"sku": "A-2"}, {"sku": "A-2"}]
+        codes = [(i.row, i.field, i.code) for i in check_rows(rows)]
+        self.assertEqual(codes, [(3, "sku", "duplicate_sku"),
+                                 (4, "sku", "duplicate_sku")])
+
+
+    # Draft/screening shapes from 2026-12-24/25 batch work, checked
+    # 2026-12-28: draft rows name the prepared title
+    # ``amazon_title_new`` and carry evidence/product_url instead of
+    # a quantity (stock is set in the upload template), an examined
+    # list may explain itself with ``evidence`` next to ``status``
+    # (or ``fetch_status`` on a live re-check) with the snapshot
+    # price blank where the fetch failed, a multi-size screening
+    # list carries sizes plus composite per-size prices in a note,
+    # and an image cell may hold a status note («لم تُصنع — …» /
+    # «مرفوضة — …») meaning no image yet, not an invalid URL.
+    def test_draft_rows_title_new_and_no_quantity_demand(self):
+        rows = [
+            {"sku": "A-1", "amazon_title_new": "نجفة ذهبية",
+             "website_price_egp": 1000, "amazon_price_x135": 1350,
+             "white_image": "white-bg/final/A-1-main-white.jpg",
+             "product_url": "https://example.com/product/a-1/",
+             "evidence": "مقاس مؤكد"},
+            {"sku": "A-2", "amazon_title_new": "نجفة نجفة",
+             "website_price_egp": 1000, "amazon_price_x135": 0,
+             "white_image": "مرفوضة — محتاجة تصوير على أبيض",
+             "product_url": "https://example.com/product/a-2/",
+             "evidence": "مقاس مؤكد"},
+        ]
+        codes = [(i.row, i.field, i.code) for i in check_rows(rows)]
+        self.assertEqual(codes, [(3, "image", "missing_value"),
+                                 (3, "price", "invalid_number"),
+                                 (3, "title", "repeated_title_words")])
+
+    def test_examined_list_with_evidence_and_fetch_status(self):
+        for marker in ("status", "fetch_status", "result"):
+            rows = [
+                {"sku": "A-1", "live_price_egp": "",
+                 marker: "live_fetch_failed", "evidence": "403"},
+                {"sku": "A-2", "live_price_egp": "0",
+                 marker: "blocked", "evidence": "لا سعر"},
+            ]
+            codes = [(i.row, i.field, i.code) for i in check_rows(rows)]
+            self.assertEqual(codes, [(3, "price", "invalid_number")], marker)
+
+    def test_multi_size_screening_list_only_checks_present_fields(self):
+        rows = [
+            {"sku": "A-1", "name": "نجفة ليد", "sizes": "50 سم|60 سم",
+             "prices_egp": "50 سم: 2250؛ 60 سم: 2450",
+             "product_url": "https://example.com/product/a-1/",
+             "note": "سعر كل مقاس على حدة"},
+            {"sku": "", "name": "نجفة أخرى", "sizes": "40 سم|60 سم",
+             "prices_egp": "غير مفصلة", "product_url": "",
+             "note": "بلا SKU في الكتالوج"},
+        ]
+        codes = [(i.row, i.field, i.code) for i in check_rows(rows)]
+        self.assertEqual(codes, [(3, "sku", "missing_value")])
+
+    def test_displayed_and_feed_prices_are_checked(self):
+        for header in ("displayed_price_egp", "website_price_shown_egp",
+                       "feed_price"):
+            row = {"sku": "A-1", "title": "نجفة ذهبية", header: "0",
+                   "quantity": 2,
+                   "main_image": "https://example.com/a.jpg"}
+            codes = [(i.field, i.code) for i in check_rows([row])]
+            self.assertEqual(codes, [("price", "invalid_number")], header)
+
+    def test_image_status_note_is_missing_not_invalid_url(self):
+        base = {"sku": "A-1", "title": "نجفة ذهبية", "price": 1000,
+                "quantity": 2}
+        for value in ("لم تُصنع — محجوب بيانات",
+                      "مرفوضة بصريًا: محتاجة تصوير على أبيض",
+                      "مرفوضة كلها: الرئيسية أثاث شبحي",
+                      "نظيفة (من الصورة الرئيسية)",
+                      "not made yet - blocked"):
+            codes = [(i.field, i.code)
+                     for i in check_rows([{**base, "white_image": value}])]
+            self.assertEqual(codes, [("image", "missing_value")], value)
 
 
 class CliTests(unittest.TestCase):
